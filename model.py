@@ -20,6 +20,7 @@ test_images = raw_test_images.reshape(10000, 3, 32, 32).transpose(0, 2, 3, 1)  #
 # Create inputs as grayscale versions of outputs
 Y_train = torch.tensor(train_images, dtype=torch.float32) / 255  # Cleaner to force pixel values between 0 and 1
 Y_test = torch.tensor(test_images, dtype=torch.float32) / 255
+# TODO: compute RSME on the Hue-saturation-value space
 X_train = Y_train.mean(dim=3, keepdim=True)  # 50000 x 32 x 32 x 1 (grayscale)
 X_test = Y_test.mean(dim=3, keepdim=True)  # 50000 x 32 x 32 x 1 (grayscale)
 
@@ -75,7 +76,7 @@ def train(xdata, ydata):
         # Update the parameters
         optimizer.step()
 
-
+# TODO: use RMSE
 criterion = torch.nn.MSELoss()
 model = CNN(16)
 num_epochs = 1
