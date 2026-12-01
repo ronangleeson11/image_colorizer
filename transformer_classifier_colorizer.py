@@ -17,34 +17,49 @@ with tarfile.open("cifar-100-python.tar.gz", "r:gz") as tar:
     train_data = pickle.load(train_file, encoding="latin1")
     test_data = pickle.load(test_file, encoding="latin1")
 
-# Patchify input images and one-hot encode class labels
-raw_train_images = train_data["data"]  # 50000 (images) x 3072 (pixels)
-train_images = raw_train_images.reshape(50000, 3, 32, 32).transpose(0, 2, 3, 1)  # 50000 (images) x 32 (pixels) x 32 (pixels) x 3 (RGB)
 
-train_grayscale = train_images.mean(axis=3)
-train_grayscale_patches = train_grayscale.reshape(50000, 8, 4, 8, 4)
-train_grayscale_patches = train_grayscale_patches.transpose(0, 1, 3, 2, 4)
-train_grayscale_patches = train_grayscale_patches.reshape(50000, 64, 16)
+def to_patches(images):
+    # (N, 32, 32, C) -> (N, 64 patches, 16 * C values), 4x4 pixel patches
+    N, C = images.shape[0], images.shape[3]
+    patches = images.reshape(N, 8, 4, 8, 4, C).transpose(0, 1, 3, 2, 4, 5)
+    return patches.reshape(N, 64, 16 * C)
 
-train_colored_patches = train_images.reshape(50000, 8, 4, 8, 12)
-train_colored_patches = train_colored_patches.transpose(0, 1, 3, 2, 4)
-train_colored_patches = train_colored_patches.reshape(50000, 64,48)
 
-raw_test_images = test_data["data"]  # 10000 (images) x 3072 (pixels)
-test_images = raw_test_images.reshape(10000, 3, 32, 32).transpose(0, 2, 3, 1)  # 10000 (images) x 32 (pixels) x 32 (pixels) x 3 (RGB)
+# https://en.wikipedia.org/wiki/YCbCr
+def rgb_to_ycc(images):
+    # (N, 32, 32, 3) in 0-255 -> y (luminance) (N, 32, 32, 1) and chroma (N, 32, 32, 2)
+    rgb = images.astype(np.float32) / 255.0
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    y = 0.299 * r + 0.587 * g + 0.114 * b
+    cb = -0.168736 * r - 0.331264 * g + 0.5 * b
+    cr = 0.5 * r - 0.418688 * g - 0.081312 * b
+    return y[..., None], np.stack([cb, cr], axis=-1)
 
-test_grayscale = test_images.mean(axis=3)
-test_grayscale_patches = test_grayscale.reshape(10000, 8, 4, 8, 4)
-test_grayscale_patches = test_grayscale_patches.transpose(0, 1, 3, 2, 4)
-test_grayscale_patches = test_grayscale_patches.reshape(10000, 64, 16)
 
-test_colored_patches = test_images.reshape(10000, 8, 4, 8, 12)
-test_colored_patches = test_colored_patches.transpose(0, 1, 3, 2, 4)
-test_colored_patches = test_colored_patches.reshape(10000, 64, 48)
+def ycc_to_rgb(y, chroma):
+    # y: (..., 1), chroma: (..., 2) -> RGB (..., 3)
+    cb, cr = chroma[..., 0:1], chroma[..., 1:2]
+    r = y + 1.402 * cr
+    g = y - 0.344136 * cb - 0.714136 * cr
+    b = y + 1.772 * cb
+    return torch.cat([r, g, b], dim=-1)
+
+
+train_images = train_data["data"].reshape(50000, 3, 32, 32).transpose(0, 2, 3, 1)  # 50000 x 32 x 32 x 3
+test_images = test_data["data"].reshape(10000, 3, 32, 32).transpose(0, 2, 3, 1)  # 10000 x 32 x 32 x 3
+
+train_y, train_chroma = rgb_to_ycc(train_images)
+test_y, test_chroma = rgb_to_ycc(test_images)
+
+train_y_patches = to_patches(train_y)  # 50000 x 64 x 16
+train_chroma_patches = to_patches(train_chroma)  # 50000 x 64 x 32
+test_y_patches = to_patches(test_y)
+test_chroma_patches = to_patches(test_chroma)
+test_rgb_patches = to_patches(test_images.astype(np.float32) / 255.0)  # For comparing RGB MSE with older runs
 
 # TODO: Test with both coarse and fine labels and see which is better
-raw_train_classes = train_data["coarse_labels"] # 50000 (one class number for each image)
-raw_test_classes = test_data["coarse_labels"] # 10000 (one class number for each image)
+raw_train_classes = train_data["coarse_labels"]  # 50000 (one class number for each image)
+raw_test_classes = test_data["coarse_labels"]  # 10000 (one class number for each image)
 
 # Model settings
 d_model = 128
@@ -53,11 +68,11 @@ h = 4
 layers = 4
 num_classes = 20
 
-# Create inputs as grayscale versions of outputs
+# Inputs are luminance patches, outputs are chrominance patches
 Y_class_train = F.one_hot(torch.tensor(raw_train_classes), num_classes=num_classes).float()
 Y_class_test = F.one_hot(torch.tensor(raw_test_classes), num_classes=num_classes).float()
-X_class_train = torch.tensor(train_grayscale_patches, dtype=torch.float32) / 255  # Cleaner to force pixel values between 0 and 1
-X_class_test = torch.tensor(test_grayscale_patches, dtype=torch.float32) / 255
+X_class_train = torch.tensor(train_y_patches, dtype=torch.float32)  # Y is already between 0 and 1
+X_class_test = torch.tensor(test_y_patches, dtype=torch.float32)
 
 
 def positional_encoding(grid_size):
@@ -106,8 +121,9 @@ class Classifier(nn.Module):
         return self.output_layer(out[:, 0])  # Only return the class scores
 
 
-Y_color_train = torch.tensor(train_colored_patches, dtype=torch.float32) / 255
-Y_color_test = torch.tensor(test_colored_patches, dtype=torch.float32) / 255
+Y_color_train = torch.tensor(train_chroma_patches, dtype=torch.float32)
+Y_color_test = torch.tensor(test_chroma_patches, dtype=torch.float32)
+Y_rgb_test = torch.tensor(test_rgb_patches, dtype=torch.float32)
 X_color_train = X_class_train
 X_color_test = X_class_test
 
@@ -126,8 +142,8 @@ class Colorizer(nn.Module):
         for i in range(layers):
             self.encoder_layers.append(
                 nn.TransformerEncoderLayer(d_model=d_model, nhead=h, dim_feedforward=d_ff, batch_first=True))
-            
-        self.output_layer = nn.Linear(d_model, 48)
+
+        self.output_layer = nn.Linear(d_model, 32)  # 16 pixels x 2 chroma channels
 
     def forward(self, x, class_probabilities):
         out = self.embedding(x) + self.pe
@@ -153,7 +169,7 @@ class ClassifierColorizer(nn.Module):
         class_scores = self.classifier(x)
         class_probabilities = torch.softmax(class_scores, dim=-1)
 
-        # Return class scores from classifier and images from colorizer, so both can be trained
+        # Return class scores from classifier and chroma from colorizer, so both can be trained
         return class_scores, self.colorizer(x, class_probabilities)
 
 
@@ -164,18 +180,22 @@ lr = 3e-4
 lr_increase = 1.05
 lr_decrease = 0.5
 class_loss_weight = 0.5  # Might help if class loss dominates, which is not the final objective
-n = 20000  # (max 50000)
+n = 50000  # (max 50000)
+vivid_alpha = 8.0  # 0 = plain MSE; higher = vivid pixels matter more. Chroma magnitude maxes out around 0.5
 device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
 losses = []
 
-saturation_boost = 4.0  # Increases MSE for error on more vividly colored pixels (might help the model go for more vivid colors?)
+
 def weighted_mse(pred, target):
-    pred = pred.reshape(batch_size, 64, 16, 3)
-    target = target.reshape(batch_size, 64, 16, 3)
+    # Reshape so each pixel has its own (Cb, Cr) pair: (B, 64, 16, 2)
+    pred = pred.reshape(batch_size, 64, 16, 2)
+    target = target.reshape(batch_size, 64, 16, 2)
 
-    saturation = target.max(dim=-1).values - target.min(dim=-1).values
+    # How vivid each target pixel is (0 = gray)
+    saturation = target.norm(dim=-1)
 
-    weights = 1 + saturation_boost * saturation
+    # Vivid pixels get bigger weights; normalize so the loss scale stays like plain MSE
+    weights = 1 + vivid_alpha * saturation
     weights = weights / weights.mean()
 
     error = ((pred - target) ** 2).mean(dim=-1)
@@ -212,7 +232,7 @@ def train(model, x, y_color, y_class):
 
             color_total += color_loss.detach().item() * curr_batch_size
             class_total += class_loss.detach().item() * curr_batch_size
-        
+
         epoch_loss = (color_total + class_loss_weight * class_total) / n
         losses.append(epoch_loss)
         end = datetime.now()
@@ -226,14 +246,20 @@ def train(model, x, y_color, y_class):
 
 
 @torch.no_grad()
-def evaluate(model, x, y_color, y_class):
+def evaluate(model, x, y_chroma, y_rgb, y_class):
     model.eval()
-    class_scores, colors = model(x)
+    class_scores, chroma = model(x)
 
-    mse = F.mse_loss(colors, y_color).item()
+    chroma_mse = F.mse_loss(chroma, y_chroma).item()
+
+    # Rebuild RGB from the true luminance plus the predicted chroma
+    pred_rgb = ycc_to_rgb(x.reshape(batch_size, 64, 16, 1), chroma.reshape(batch_size, 64, 16, 2))
+    pred_rgb = pred_rgb.clamp(0, 1).reshape(-1, 64, 48)
+    rgb_mse = F.mse_loss(pred_rgb, y_rgb).item()
+
     accuracy = (class_scores.argmax(dim=1) == y_class.argmax(dim=1)).float().mean().item()
 
-    return mse, accuracy
+    return chroma_mse, rgb_mse, accuracy
 
 
 USE_PREV_WEIGHTS = False
@@ -251,26 +277,29 @@ else:
           Y_color_train[:n].to(device),
           Y_class_train[:n].to(device))
 
-mse, accuracy = evaluate(model, X_color_test.to(device), Y_color_test.to(device), Y_class_test.to(device))
-print(f"Model test MSE: {mse}")
+chroma_mse, rgb_mse, accuracy = evaluate(model,
+                                         X_color_test.to(device),
+                                         Y_color_test.to(device),
+                                         Y_rgb_test.to(device),
+                                         Y_class_test.to(device))
+print(f"Test chroma MSE: {chroma_mse}")
+print(f"Test RGB MSE: {rgb_mse}")
 print(f"Test classification accuracy: {accuracy}")
 
 torch.save(model.state_dict(), f"classifier_colorizer_{epochs}_epochs.pt")  # Save previous weights
 
-# Plot training MSE over time
+# Plot training loss over time
 mse_csv_path = "training_mse.csv"
 with open(mse_csv_path, mode="w", newline="") as f:
     writer = csv.writer(f)
     writer.writerow(["epoch", "training_mse"])
-    for epoch, mse in enumerate(losses):
-        writer.writerow([epoch + 1, mse])
+    for epoch, loss in enumerate(losses):
+        writer.writerow([epoch + 1, loss])
 fig, ax = plt.subplots(figsize=(8, 4))
 ax.plot(range(1, len(losses) + 1), losses, marker="o")
 ax.set_title("Transformer Classifier Colorizer")
 ax.set_xlabel("Epoch")
 ax.set_ylabel("MSE")
-# ax.set_xticks(range(1, len(losses) + 1))
-# ax.grid(True, linestyle="--", alpha=0.5)
 plt.tight_layout()
 plt.savefig("training_color_mse.png", dpi=150, bbox_inches="tight")
 plt.close(fig)
@@ -285,17 +314,19 @@ with torch.no_grad():
     for i in range(num_comparisons):
         # Get model output
         grayscale_input = X_color_test[i:i+1].to(device)
-        _, predicted_patches = model(grayscale_input)
+        _, predicted_chroma = model(grayscale_input)
 
-        # Reshape patches to RGB images
-        predicted_patches = predicted_patches.cpu().numpy()
-        predicted_image = predicted_patches.reshape(1, 8, 8, 4, 12)
-        predicted_image = predicted_image.transpose(0, 1, 3, 2, 4)
-        predicted_image = predicted_image.reshape(32, 32, 3)
+        # Reshape patches to chroma images
+        predicted_chroma = predicted_chroma.cpu().reshape(1, 8, 8, 4, 4, 2)
+        predicted_chroma = predicted_chroma.permute(0, 1, 3, 2, 4, 5).reshape(32, 32, 2)
+
+        # Combine with the true luminance to get RGB image
+        y = torch.tensor(test_y[i], dtype=torch.float32)  # (32, 32, 1)
+        predicted_image = ycc_to_rgb(y, predicted_chroma).clamp(0, 1).numpy()
 
         # Get original color and grayscale image
         original_image = test_images[i] / 255.0
-        grayscale_image = test_grayscale[i] / 255.0
+        grayscale_image = test_y[i, :, :, 0]
 
         fig, axes = plt.subplots(1, 3, figsize=(9, 3))
         axes[0].imshow(original_image)
@@ -306,7 +337,7 @@ with torch.no_grad():
         axes[1].set_title("Grayscale Input")
         axes[1].axis("off")
 
-        axes[2].imshow(np.clip(predicted_image, 0, 1))
+        axes[2].imshow(predicted_image)
         axes[2].set_title("Colorized Output")
         axes[2].axis("off")
 
