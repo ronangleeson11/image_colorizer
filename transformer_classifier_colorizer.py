@@ -159,22 +159,29 @@ class Colorizer(nn.Module):
 
 
 class ClassifierColorizer(nn.Module):
-    def __init__(self):
+    def __init__(self, class_mode="predicted"):
         super(ClassifierColorizer, self).__init__()
 
+        print("Instantiating classifier colorizer with mode:", class_mode)
+        self.class_mode = class_mode
         self.classifier = Classifier()
         self.colorizer = Colorizer()
 
-    def forward(self, x):
+    def forward(self, x, y_class=None):
         class_scores = self.classifier(x)
-        class_probabilities = torch.softmax(class_scores, dim=-1)
 
-        # Return class scores from classifier and chroma from colorizer, so both can be trained
+        if self.class_mode == "predicted":
+            class_probabilities = torch.softmax(class_scores, dim=-1)
+        elif self.class_mode == "none":
+            class_probabilities = torch.zeros_like(class_scores)  # Give no class info
+        elif self.class_mode == "perfect":  # Give the true label
+            class_probabilities = y_class
+
         return class_scores, self.colorizer(x, class_probabilities)
 
 
 # Training settings
-epochs = 50
+epochs = 5
 batch_size = 128
 lr = 3e-4
 lr_increase = 1.05
@@ -188,8 +195,8 @@ losses = []
 
 def weighted_mse(pred, target):
     # Reshape so each pixel has its own (Cb, Cr) pair: (B, 64, 16, 2)
-    pred = pred.reshape(batch_size, 64, 16, 2)
-    target = target.reshape(batch_size, 64, 16, 2)
+    pred = pred.reshape(-1, 64, 16, 2)  # Use -1 instead of bathc_size, so it resizes automatically if the last batch doens't have all 128
+    target = target.reshape(-1, 64, 16, 2)
 
     # How vivid each target pixel is (0 = gray)
     saturation = target.norm(dim=-1)
@@ -220,7 +227,7 @@ def train(model, x, y_color, y_class):
             yb_class = yb_class.to(device)
             curr_batch_size = xb.size(0)
 
-            class_scores, colors = model(xb)
+            class_scores, colors = model(xb, yb_class)
 
             color_loss = weighted_mse(colors, yb_color)
             class_loss = F.cross_entropy(class_scores, yb_class)
@@ -248,12 +255,12 @@ def train(model, x, y_color, y_class):
 @torch.no_grad()
 def evaluate(model, x, y_chroma, y_rgb, y_class):
     model.eval()
-    class_scores, chroma = model(x)
+    class_scores, chroma = model(x, y_class)
 
     chroma_mse = F.mse_loss(chroma, y_chroma).item()
 
     # Rebuild RGB from the true luminance plus the predicted chroma
-    pred_rgb = ycc_to_rgb(x.reshape(batch_size, 64, 16, 1), chroma.reshape(batch_size, 64, 16, 2))
+    pred_rgb = ycc_to_rgb(x.reshape(-1, 64, 16, 1), chroma.reshape(-1, 64, 16, 2))
     pred_rgb = pred_rgb.clamp(0, 1).reshape(-1, 64, 48)
     rgb_mse = F.mse_loss(pred_rgb, y_rgb).item()
 
@@ -265,7 +272,7 @@ def evaluate(model, x, y_chroma, y_rgb, y_class):
 USE_PREV_WEIGHTS = False
 
 torch.manual_seed(1234)
-model = ClassifierColorizer().to(device)
+model = ClassifierColorizer(class_mode="perfect").to(device)
 print("Using device:", device)
 
 if USE_PREV_WEIGHTS:
@@ -314,7 +321,7 @@ with torch.no_grad():
     for i in range(num_comparisons):
         # Get model output
         grayscale_input = X_color_test[i:i+1].to(device)
-        _, predicted_chroma = model(grayscale_input)
+        _, predicted_chroma = model(grayscale_input, Y_class_test[i:i+1].to(device))
 
         # Reshape patches to chroma images
         predicted_chroma = predicted_chroma.cpu().reshape(1, 8, 8, 4, 4, 2)
