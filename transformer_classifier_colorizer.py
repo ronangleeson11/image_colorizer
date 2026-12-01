@@ -8,6 +8,7 @@ from datetime import datetime
 from torch.utils.data import DataLoader, TensorDataset
 import os
 import matplotlib.pyplot as plt
+import csv
 
 # Open dataset
 with tarfile.open("cifar-100-python.tar.gz", "r:gz") as tar:
@@ -158,7 +159,7 @@ class ClassifierColorizer(nn.Module):
 
 
 # Training settings
-epochs = 50
+epochs = 5
 batch_size = 128
 lr = 3e-4
 lr_increase = 1.05
@@ -166,6 +167,7 @@ lr_decrease = 0.5
 class_loss_weight = 0.5  # Might help if class loss dominates, which is not the final objective
 n = 20000  # (max 50000)
 device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+losses = []
 
 
 def train(model, x, y_color, y_class):
@@ -200,6 +202,7 @@ def train(model, x, y_color, y_class):
             class_total += class_loss.detach().item() * curr_batch_size
         
         epoch_loss = (color_total + class_loss_weight * class_total) / n
+        losses.append(epoch_loss)
         end = datetime.now()
 
         print(f"Epoch: {epoch + 1}, color loss: {color_total / n}, class loss: {class_total / n}, learning rate: {optimizer.param_groups[0]['lr']}, time: {end - start}s")
@@ -241,6 +244,24 @@ print(f"Model test MSE: {mse}")
 print(f"Test classification accuracy: {accuracy}")
 
 torch.save(model.state_dict(), f"classifier_colorizer_{epochs}_epochs.pt")  # Save previous weights
+
+# Plot training MSE over time
+mse_csv_path = "training_mse.csv"
+with open(mse_csv_path, mode="w", newline="") as f:
+    writer = csv.writer(f)
+    writer.writerow(["epoch", "training_mse"])
+    for epoch, mse in enumerate(losses):
+        writer.writerow([epoch + 1, mse])
+fig, ax = plt.subplots(figsize=(8, 4))
+ax.plot(range(1, len(losses) + 1), losses, marker="o")
+ax.set_title("Transformer Classifier Colorizer")
+ax.set_xlabel("Epoch")
+ax.set_ylabel("MSE")
+# ax.set_xticks(range(1, len(losses) + 1))
+# ax.grid(True, linestyle="--", alpha=0.5)
+plt.tight_layout()
+plt.savefig("training_color_mse.png", dpi=150, bbox_inches="tight")
+plt.close(fig)
 
 # Plot and save images
 output_dir = "colorization_results"
