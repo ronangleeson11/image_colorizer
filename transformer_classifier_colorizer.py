@@ -157,9 +157,8 @@ class ClassifierColorizer(nn.Module):
         return class_scores, self.colorizer(x, class_probabilities)
 
 
-
 # Training settings
-epochs = 5
+epochs = 50
 batch_size = 128
 lr = 3e-4
 lr_increase = 1.05
@@ -168,6 +167,19 @@ class_loss_weight = 0.5  # Might help if class loss dominates, which is not the 
 n = 20000  # (max 50000)
 device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
 losses = []
+
+saturation_boost = 4.0  # Increases MSE for error on more vividly colored pixels (might help the model go for more vivid colors?)
+def weighted_mse(pred, target):
+    pred = pred.reshape(batch_size, 64, 16, 3)
+    target = target.reshape(batch_size, 64, 16, 3)
+
+    saturation = target.max(dim=-1).values - target.min(dim=-1).values
+
+    weights = 1 + saturation_boost * saturation
+    weights = weights / weights.mean()
+
+    error = ((pred - target) ** 2).mean(dim=-1)
+    return (weights * error).mean()
 
 
 def train(model, x, y_color, y_class):
@@ -190,7 +202,7 @@ def train(model, x, y_color, y_class):
 
             class_scores, colors = model(xb)
 
-            color_loss = F.mse_loss(colors, yb_color)
+            color_loss = weighted_mse(colors, yb_color)
             class_loss = F.cross_entropy(class_scores, yb_class)
             loss = color_loss + class_loss_weight * class_loss
 
