@@ -13,7 +13,7 @@ from torch.utils.data import DataLoader, TensorDataset
 # Model settings
 
 USE_PREV_WEIGHTS = False  # Uses weights from last training session, if available
-CONV_CHANNELS = 16
+CONV_CHANNELS = 8
 torch.manual_seed(1234)
 
 # Training settings
@@ -21,7 +21,7 @@ torch.manual_seed(1234)
 NUM_EPOCHS = 50
 BATCH_SIZE = 128
 N = 50000  # Max = 50000
-LEARNING_RATE = 0.01
+LEARNING_RATE = 0.0001
 
 TAG = f"CNN_{CONV_CHANNELS}_channels_{NUM_EPOCHS}_epochs"  # Appended to output files to prevent overwriting
 
