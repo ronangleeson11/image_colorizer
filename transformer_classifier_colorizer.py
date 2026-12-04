@@ -19,11 +19,6 @@ class ColorFormat(Enum):
     YCC = "ycc"                    # Predict Cb and Cr, given true luminance
 
 
-class LossFunction(Enum):
-    MSE = "mse"                    # Regular MSE
-    WEIGHTED_MSE = "weighted_mse"  # MSE weighted higher for more saturated colors
-
-
 class ClassifierMode(Enum):
     PREDICTED = "predicted"        # Use predicted class for colorization
     NONE = "none"                  # Do not use class for colorization
@@ -32,8 +27,7 @@ class ClassifierMode(Enum):
 # Model settings
 
 COLOR_FORMAT = ColorFormat.RGB
-LOSS_FUNCTION = LossFunction.WEIGHTED_MSE
-CLASS_MODE = ClassifierMode.PREDICTED
+CLASS_MODE = ClassifierMode.PERFECT
 USE_PREV_WEIGHTS = False  # Uses weights from last training session, if available
 D_MODEL = 128
 D_FF = 4 * D_MODEL
@@ -41,22 +35,22 @@ H = 4
 NUM_ENCODER_LAYERS = 4
 NUM_CLASSES = 20
 torch.manual_seed(1234)
-print(f"Model settings:\n- Color format: {COLOR_FORMAT}\n- Loss function: {LOSS_FUNCTION}\n- Class mode: {CLASS_MODE}")
 
 # Training settings
 
-NUM_EPOCHS = 60
+NUM_EPOCHS = 2
 BATCH_SIZE = 128
 N = 50000                # Max = 50000
 LEARNING_RATE = 5e-4
 LR_INC = 1.05            # Bold driver
 LR_DEC = 0.5
 CLASS_LOSS_WEIGHT = 0.5  # How much class loss is included in overall loss
-SATURATION_BOOST = 32.0  # How much more saturation is weighted in loss
+SATURATION_BOOST = 0     # How much more saturation is weighted in loss (0 = regular MSE)
 
 OUT_CHANNELS = 2 if COLOR_FORMAT == ColorFormat.YCC else 3
-# TODO: Don't want to include sat boost if loss is not weighted MSE (could just nix different loss functions and just take a different sat boost?)
-TAG = f"TCC_{COLOR_FORMAT}_{LOSS_FUNCTION}_{CLASS_MODE}_{SATURATION_BOOST}_sat_boost_{NUM_EPOCHS}_epochs"  # Appended to output files to prevent overwriting
+TAG = f"TCC_{COLOR_FORMAT}_{CLASS_MODE}_{SATURATION_BOOST}_sat_boost_{NUM_EPOCHS}_epochs"  # Appended to output files to prevent overwriting
+
+print(f"Settings:\n- Color format: {COLOR_FORMAT}\n- Class mode: {CLASS_MODE}\n- Saturation boost: {SATURATION_BOOST}")
 
 # Helper functions
 
@@ -230,16 +224,12 @@ class ClassifierColorizer(nn.Module):
 
 
 def compute_color_loss(pred, target):
-    if LOSS_FUNCTION == LossFunction.MSE:
-        return F.mse_loss(pred, target)
-
     # Reshape to bring back channels (B, 64, 16, out_channels)
     pred = pred.reshape(-1, 64, 16, OUT_CHANNELS)  # Use -1 so it resizes automatically if the last batch isn't full
     target = target.reshape(-1, 64, 16, OUT_CHANNELS)
 
     error = ((pred - target) ** 2).mean(dim=-1)  # MSE
 
-    # Weight MSE by saturation
     if COLOR_FORMAT == ColorFormat.YCC:
         saturation = target.norm(dim=-1)                                    # Saturation for YCC is the norm of the chroma vector
     else:
@@ -258,12 +248,24 @@ def outputs_to_rgb(true_lum, out):
     return out.clamp(0, 1)
 
 
-losses = []
+test_rmses = []  # Test RGB RMSE after each epoch
 device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
 print("Using device:", device)
 
 
-def train(model, x, y_color, y_class):
+@torch.no_grad()
+def evaluate(model, x, y_color, y_rgb, y_class):
+    model.eval()
+    class_scores, colors = model(x, y_class)
+
+    mse = F.mse_loss(colors, y_color).item()
+    rgb_mse = F.mse_loss(outputs_to_rgb(x, colors), y_rgb).item()  # Print RGB MSE, even for YCC, for comparison
+    accuracy = (class_scores.argmax(dim=1) == y_class.argmax(dim=1)).float().mean().item()
+
+    return mse, rgb_mse, accuracy
+
+
+def train(model, x, y_color, y_class, x_test, y_color_test, y_rgb_test, y_class_test):
     dataset = TensorDataset(x, y_color, y_class)
     dataloader = DataLoader(dataset, batch_size=BATCH_SIZE, shuffle=True)
     optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
@@ -295,27 +297,19 @@ def train(model, x, y_color, y_class):
             class_total += class_loss.detach().item() * curr_batch_size
 
         epoch_loss = (color_total + CLASS_LOSS_WEIGHT * class_total) / n
-        losses.append(epoch_loss)
         end = datetime.now()
 
-        print(f"Epoch: {epoch + 1}, color loss: {color_total / n}, class loss: {class_total / n}, learning rate: {optimizer.param_groups[0]['lr']}, time: {end - start}s")
+        # Evaluate every epoch
+        _, test_rgb_mse, test_accuracy = evaluate(model, x_test, y_color_test, y_rgb_test, y_class_test)
+        test_rmse = test_rgb_mse ** 0.5
+        test_rmses.append(test_rmse)
+
+        print(f"Epoch: {epoch + 1}, color loss: {color_total / n}, class loss: {class_total / n}, test RGB RMSE: {test_rmse}, test accuracy: {test_accuracy}, learning rate: {optimizer.param_groups[0]['lr']}, time: {end - start}s")
 
         # Bold driver
         if previous_loss is not None:
             optimizer.param_groups[0]["lr"] *= LR_INC if epoch_loss < previous_loss else LR_DEC
         previous_loss = epoch_loss
-
-
-@torch.no_grad()
-def evaluate(model, x, y_color, y_rgb, y_class):
-    model.eval()
-    class_scores, colors = model(x, y_class)
-
-    mse = F.mse_loss(colors, y_color).item()
-    rgb_mse = F.mse_loss(outputs_to_rgb(x, colors), y_rgb).item()  # Print RGB MSE, even for YCC, for comparison
-    accuracy = (class_scores.argmax(dim=1) == y_class.argmax(dim=1)).float().mean().item()
-
-    return mse, rgb_mse, accuracy
 
 
 model = ClassifierColorizer(CLASS_MODE).to(device)
@@ -324,6 +318,11 @@ output_dir = f"results_{TAG}"
 os.makedirs(output_dir, exist_ok=True)
 weights_path = os.path.join(output_dir, f"weights_{TAG}.pt")
 
+X_test_dev = X_test.to(device)
+Y_color_test_dev = Y_color_test.to(device)
+Y_rgb_test_dev = Y_rgb_test.to(device)
+Y_class_test_dev = Y_class_test.to(device)
+
 if USE_PREV_WEIGHTS:
     print("Loading previous weights")
     model.load_state_dict(torch.load(weights_path, weights_only=True))
@@ -331,15 +330,19 @@ else:
     train(model,
           X_train[:N].to(device),
           Y_color_train[:N].to(device),
-          Y_class_train[:N].to(device))
+          Y_class_train[:N].to(device),
+          X_test_dev,
+          Y_color_test_dev,
+          Y_rgb_test_dev,
+          Y_class_test_dev)
 
 mse, rgb_mse, accuracy = evaluate(model,
-                                  X_test.to(device),
-                                  Y_color_test.to(device),
-                                  Y_rgb_test.to(device),
-                                  Y_class_test.to(device))
-print(f"Test {'chroma' if COLOR_FORMAT == ColorFormat.YCC else 'RGB'} MSE: {mse}")
-print(f"Test RGB MSE: {rgb_mse}")
+                                  X_test_dev,
+                                  Y_color_test_dev,
+                                  Y_rgb_test_dev,
+                                  Y_class_test_dev)
+# print(f"Test {'chroma' if COLOR_FORMAT == ColorFormat.YCC else 'RGB'} RMSE: {mse ** 0.5}")
+print(f"Test RGB RMSE: {rgb_mse ** 0.5}")
 print(f"Test classification accuracy: {accuracy}")
 
 # Plot and save graphs
@@ -347,19 +350,19 @@ print(f"Test classification accuracy: {accuracy}")
 if not USE_PREV_WEIGHTS:
     torch.save(model.state_dict(), weights_path)  # Save weights
 
-    # Plot training loss over time
-    with open(os.path.join(output_dir, f"training_loss_{TAG}.csv"), mode="w", newline="") as f:
+    # Plot test RGB RMSE over time
+    with open(os.path.join(output_dir, f"test_rgb_rmse_{TAG}.csv"), mode="w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["epoch", "training_loss"])
-        for epoch, loss in enumerate(losses):
-            writer.writerow([epoch + 1, loss])
+        writer.writerow(["epoch", "test_rgb_rmse"])
+        for epoch, rmse in enumerate(test_rmses):
+            writer.writerow([epoch + 1, rmse])
     fig, ax = plt.subplots(figsize=(12, 6))
-    ax.plot(range(1, len(losses) + 1), losses, marker="o")
+    ax.plot(range(1, len(test_rmses) + 1), test_rmses, marker="o")
     ax.set_title(f"Transformer Classifier Colorizer ({TAG})")
     ax.set_xlabel("Epoch")
-    ax.set_ylabel("Training Loss")
+    ax.set_ylabel("Test RGB RMSE")
     plt.tight_layout()
-    plt.savefig(os.path.join(output_dir, f"training_loss_{TAG}.png"))
+    plt.savefig(os.path.join(output_dir, f"test_rgb_rmse_{TAG}.png"))
     plt.close(fig)
 
 # Plot and save images
