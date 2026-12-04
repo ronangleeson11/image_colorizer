@@ -38,7 +38,7 @@ torch.manual_seed(1234)
 
 # Training settings
 
-NUM_EPOCHS = 50
+NUM_EPOCHS = 5
 BATCH_SIZE = 128
 N = 50000                # Max = 50000
 LEARNING_RATE = 5e-4
@@ -249,6 +249,8 @@ def outputs_to_rgb(true_lum, out):
 
 
 test_rmses = []  # Test RGB RMSE after each epoch
+train_losses = []  # Training loss after each epoch
+test_losses = []   # Test loss after each epoch
 device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
 print("Using device:", device)
 
@@ -260,9 +262,11 @@ def evaluate(model, x, y_color, y_rgb, y_class):
 
     mse = F.mse_loss(colors, y_color).item()
     rgb_mse = F.mse_loss(outputs_to_rgb(x, colors), y_rgb).item()  # Print RGB MSE, even for YCC, for comparison
+    class_loss = F.cross_entropy(class_scores, y_class).item()
+    test_loss = compute_color_loss(colors, y_color).item() + CLASS_LOSS_WEIGHT * class_loss
     accuracy = (class_scores.argmax(dim=1) == y_class.argmax(dim=1)).float().mean().item()
 
-    return mse, rgb_mse, accuracy
+    return mse, rgb_mse, accuracy, test_loss
 
 
 def train(model, x, y_color, y_class, x_test, y_color_test, y_rgb_test, y_class_test):
@@ -300,11 +304,13 @@ def train(model, x, y_color, y_class, x_test, y_color_test, y_rgb_test, y_class_
         end = datetime.now()
 
         # Evaluate every epoch
-        _, test_rgb_mse, test_accuracy = evaluate(model, x_test, y_color_test, y_rgb_test, y_class_test)
+        _, test_rgb_mse, test_accuracy, test_loss = evaluate(model, x_test, y_color_test, y_rgb_test, y_class_test)
         test_rmse = test_rgb_mse ** 0.5
         test_rmses.append(test_rmse)
+        train_losses.append(epoch_loss)
+        test_losses.append(test_loss)
 
-        print(f"Epoch: {epoch + 1}, color loss: {color_total / n}, class loss: {class_total / n}, test RGB RMSE: {test_rmse}, test accuracy: {test_accuracy}, learning rate: {optimizer.param_groups[0]['lr']}, time: {end - start}s")
+        print(f"Epoch: {epoch + 1}, training loss: {epoch_loss}, test loss: {test_loss}, color loss: {color_total / n}, class loss: {class_total / n}, test RGB RMSE: {test_rmse}, test accuracy: {test_accuracy}, learning rate: {optimizer.param_groups[0]['lr']}, time: {end - start}s")
 
         # Bold driver
         if previous_loss is not None:
@@ -336,11 +342,11 @@ else:
           Y_rgb_test_dev,
           Y_class_test_dev)
 
-mse, rgb_mse, accuracy = evaluate(model,
-                                  X_test_dev,
-                                  Y_color_test_dev,
-                                  Y_rgb_test_dev,
-                                  Y_class_test_dev)
+mse, rgb_mse, accuracy, final_test_loss = evaluate(model,
+                                                    X_test_dev,
+                                                    Y_color_test_dev,
+                                                    Y_rgb_test_dev,
+                                                    Y_class_test_dev)
 # print(f"Test {'chroma' if COLOR_FORMAT == ColorFormat.YCC else 'RGB'} RMSE: {mse ** 0.5}")
 print(f"Test RGB RMSE: {rgb_mse ** 0.5}")
 print(f"Test classification accuracy: {accuracy}")
@@ -363,6 +369,25 @@ if not USE_PREV_WEIGHTS:
     ax.set_ylabel("Test RGB RMSE")
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, f"test_rgb_rmse_{TAG}.png"))
+    plt.close(fig)
+
+    # Plot training loss vs. test loss
+    with open(os.path.join(output_dir, f"train_test_loss_{TAG}.csv"), mode="w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["epoch", "training_loss", "test_loss"])
+        for epoch, (train_loss, test_loss) in enumerate(zip(train_losses, test_losses)):
+            writer.writerow([epoch + 1, train_loss, test_loss])
+
+    fig, ax = plt.subplots(figsize=(12, 6))
+    epochs = range(1, len(train_losses) + 1)
+    ax.plot(epochs, train_losses, marker="o", label="Training Loss")
+    ax.plot(epochs, test_losses, marker="o", label="Test Loss")
+    ax.set_title(f"Transformer Classifier Colorizer ({TAG})")
+    ax.set_xlabel("Epoch")
+    ax.set_ylabel("Loss")
+    ax.legend()
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_dir, f"train_test_loss_{TAG}.png"))
     plt.close(fig)
 
 # Plot and save images
