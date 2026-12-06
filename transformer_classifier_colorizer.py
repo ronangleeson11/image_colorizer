@@ -45,7 +45,7 @@ LEARNING_RATE = 5e-4
 LR_INC = 1.05            # Bold driver
 LR_DEC = 0.5
 CLASS_LOSS_WEIGHT = 0.5  # How much class loss is included in overall loss
-SATURATION_BOOST = 8    # How much more saturation is weighted in loss (0 = regular MSE)
+SATURATION_BOOST = 8     # How much more saturation is weighted in loss (0 = regular MSE)
 
 OUT_CHANNELS = 2 if COLOR_FORMAT == ColorFormat.YCC else 3
 TAG = f"TCC_{COLOR_FORMAT}_{CLASS_MODE}_{SATURATION_BOOST}_sat_boost_{NUM_EPOCHS}_epochs"  # Appended to output files to prevent overwriting
@@ -248,7 +248,7 @@ def outputs_to_rgb(true_lum, out):
     return out.clamp(0, 1)
 
 
-test_rmses = []  # Test RGB RMSE after each epoch
+test_rmses = []    # Test RGB RMSE after each epoch
 train_losses = []  # Training loss after each epoch
 test_losses = []   # Test loss after each epoch
 device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
