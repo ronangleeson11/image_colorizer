@@ -28,11 +28,11 @@ torch.manual_seed(1234)
 
 # Training settings
 
-NUM_EPOCHS = 50
+NUM_EPOCHS = 10
 BATCH_SIZE = 128
-N = 50000             # Max = 50000
+N = 50000              # Max = 50000
 LEARNING_RATE = 5e-4
-LR_INC = 1.05         # Bold driver
+LR_INC = 1.05          # Bold driver
 LR_DEC = 0.5
 SATURATION_BOOST = 32  # How much more saturation is weighted in loss (0 = regular MSE)
 
@@ -90,6 +90,10 @@ X_test = torch.tensor(test_lum, dtype=torch.float32)              # 10000 x 32 x
 Y_color_train = torch.tensor(train_target, dtype=torch.float32)   # 50000 x 32 x 32 x (2 or 3)
 Y_color_test = torch.tensor(test_target, dtype=torch.float32)     # 10000 x 32 x 32 x (2 or 3)
 Y_rgb_test = torch.tensor(test_images, dtype=torch.float32)       # 10000 x 32 x 32 x 3
+
+# Baseline grayscale prediction
+baseline_rgb = X_test.expand(-1, -1, -1, 3)                       # 10000 x 32 x 32 x 3
+baseline_rmse = F.mse_loss(baseline_rgb, Y_rgb_test).item() ** 0.5
 
 # Model
 
@@ -228,6 +232,8 @@ mse, rgb_mse, final_test_loss = evaluate(model,
                                          Y_color_test_dev,
                                          Y_rgb_test_dev)
 print(f"Test RGB RMSE: {rgb_mse ** 0.5}")
+print(f"Baseline (grayscale) test RGB RMSE: {baseline_rmse}")
+print(f"Improvement over baseline: {baseline_rmse - rgb_mse ** 0.5} ({100 * (1 - (rgb_mse ** 0.5) / baseline_rmse):.2f}%)")
 
 # Plot and save graphs
 
@@ -237,14 +243,16 @@ if not USE_PREV_WEIGHTS:
     # Plot test RGB RMSE over time
     with open(os.path.join(output_dir, f"test_rgb_rmse_{TAG}.csv"), mode="w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["epoch", "test_rgb_rmse"])
+        writer.writerow(["epoch", "test_rgb_rmse", "baseline_rgb_rmse"])
         for epoch, rmse in enumerate(test_rmses):
-            writer.writerow([epoch + 1, rmse])
+            writer.writerow([epoch + 1, rmse, baseline_rmse])
     fig, ax = plt.subplots(figsize=(12, 6))
-    ax.plot(range(1, len(test_rmses) + 1), test_rmses, marker="o")
+    ax.plot(range(1, len(test_rmses) + 1), test_rmses, marker="o", label="CNN")
+    ax.axhline(baseline_rmse, color="red", linestyle="--", label="Grayscale baseline")
     ax.set_title(f"CNN Colorizer ({TAG})")
     ax.set_xlabel("Epoch")
     ax.set_ylabel("Test RGB RMSE")
+    ax.legend()
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, f"test_rgb_rmse_{TAG}.png"))
     plt.close(fig)
