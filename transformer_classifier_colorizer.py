@@ -38,14 +38,14 @@ torch.manual_seed(1234)
 
 # Training settings
 
-NUM_EPOCHS = 100
+NUM_EPOCHS = 4
 BATCH_SIZE = 128
 N = 50000                # Max = 50000
 LEARNING_RATE = 5e-4
 LR_INC = 1.05            # Bold driver
 LR_DEC = 0.5
 CLASS_LOSS_WEIGHT = 0.5  # How much class loss is included in overall loss
-SATURATION_BOOST = 8    # How much more saturation is weighted in loss (0 = regular MSE)
+SATURATION_BOOST = 8     # How much more saturation is weighted in loss (0 = regular MSE)
 
 OUT_CHANNELS = 2 if COLOR_FORMAT == ColorFormat.YCC else 3
 TAG = f"TCC_{COLOR_FORMAT}_{CLASS_MODE}_{SATURATION_BOOST}_sat_boost_{NUM_EPOCHS}_epochs"  # Appended to output files to prevent overwriting
@@ -77,7 +77,6 @@ def ycc_to_rgb(lum, chroma):
     g = lum - 0.344136 * cb - 0.714136 * cr
     b = lum + 1.772 * cb
     return torch.cat([r, g, b], dim=-1)
-
 
 # Open dataset
 
@@ -119,6 +118,13 @@ X_test = torch.tensor(test_lum_patches, dtype=torch.float32)                    
 Y_color_train = torch.tensor(train_target_patches, dtype=torch.float32)                      # 50000 x 64 x (32 or 48)
 Y_color_test = torch.tensor(test_target_patches, dtype=torch.float32)                        # 10000 x 64 x (32 or 48)
 Y_rgb_test = torch.tensor(test_rgb_patches, dtype=torch.float32)                             # 10000 x 64 x 48
+
+print(train_lum.shape)
+print(Y_rgb_test.shape)
+
+# Baseline grayscale prediction
+baseline_rgb = torch.tensor(test_lum, dtype=torch.float32).expand(-1, -1, -1, 3)                                                  # 10000 x 32 x 32 x 3
+baseline_rmse = F.mse_loss(baseline_rgb, torch.tensor(test_images, dtype=torch.float32)).item() ** 0.5
 
 # Model
 
@@ -248,7 +254,7 @@ def outputs_to_rgb(true_lum, out):
     return out.clamp(0, 1)
 
 
-test_rmses = []  # Test RGB RMSE after each epoch
+test_rmses = []    # Test RGB RMSE after each epoch
 train_losses = []  # Training loss after each epoch
 test_losses = []   # Test loss after each epoch
 device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
@@ -347,9 +353,11 @@ mse, rgb_mse, accuracy, final_test_loss = evaluate(model,
                                                     Y_color_test_dev,
                                                     Y_rgb_test_dev,
                                                     Y_class_test_dev)
-# print(f"Test {'chroma' if COLOR_FORMAT == ColorFormat.YCC else 'RGB'} RMSE: {mse ** 0.5}")
 print(f"Test RGB RMSE: {rgb_mse ** 0.5}")
 print(f"Test classification accuracy: {accuracy}")
+print(f"Baseline (grayscale) test RGB RMSE: {baseline_rmse}")
+print(f"Improvement over baseline: {baseline_rmse - rgb_mse ** 0.5} ({100 * (1 - (rgb_mse ** 0.5) / baseline_rmse):.2f}%)")
+
 
 # Plot and save graphs
 
@@ -359,14 +367,16 @@ if not USE_PREV_WEIGHTS:
     # Plot test RGB RMSE over time
     with open(os.path.join(output_dir, f"test_rgb_rmse_{TAG}.csv"), mode="w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["epoch", "test_rgb_rmse"])
+        writer.writerow(["epoch", "test_rgb_rmse", "baseline_rgb_rmse"])
         for epoch, rmse in enumerate(test_rmses):
-            writer.writerow([epoch + 1, rmse])
+            writer.writerow([epoch + 1, rmse, baseline_rmse])
     fig, ax = plt.subplots(figsize=(12, 6))
-    ax.plot(range(1, len(test_rmses) + 1), test_rmses, marker="o")
+    ax.plot(range(1, len(test_rmses) + 1), test_rmses, marker="o", label="TCC")
+    ax.axhline(baseline_rmse, color="red", linestyle="--", label="Grayscale baseline")
     ax.set_title(f"Transformer Classifier Colorizer ({TAG})")
     ax.set_xlabel("Epoch")
     ax.set_ylabel("Test RGB RMSE")
+    ax.legend()
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, f"test_rgb_rmse_{TAG}.png"))
     plt.close(fig)
