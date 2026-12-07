@@ -119,11 +119,8 @@ Y_color_train = torch.tensor(train_target_patches, dtype=torch.float32)         
 Y_color_test = torch.tensor(test_target_patches, dtype=torch.float32)                        # 10000 x 64 x (32 or 48)
 Y_rgb_test = torch.tensor(test_rgb_patches, dtype=torch.float32)                             # 10000 x 64 x 48
 
-print(train_lum.shape)
-print(Y_rgb_test.shape)
-
 # Baseline grayscale prediction
-baseline_rgb = torch.tensor(test_lum, dtype=torch.float32).expand(-1, -1, -1, 3)                                                  # 10000 x 32 x 32 x 3
+baseline_rgb = torch.tensor(test_lum, dtype=torch.float32).expand(-1, -1, -1, 3)             # 10000 x 32 x 32 x 3
 baseline_rmse = F.mse_loss(baseline_rgb, torch.tensor(test_images, dtype=torch.float32)).item() ** 0.5
 
 # Model
