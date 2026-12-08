@@ -263,13 +263,12 @@ def evaluate(model, x, y_color, y_rgb, y_class):
     model.eval()
     class_scores, colors = model(x, y_class)
 
-    mse = F.mse_loss(colors, y_color).item()
     rgb_mse = F.mse_loss(outputs_to_rgb(x, colors), y_rgb).item()  # Print RGB MSE, even for YCC, for comparison
     class_loss = F.cross_entropy(class_scores, y_class).item()
     test_loss = compute_color_loss(colors, y_color).item() + CLASS_LOSS_WEIGHT * class_loss
     accuracy = (class_scores.argmax(dim=1) == y_class.argmax(dim=1)).float().mean().item()
 
-    return mse, rgb_mse, accuracy, test_loss
+    return rgb_mse, accuracy, test_loss
 
 
 def train(model, x, y_color, y_class, x_test, y_color_test, y_rgb_test, y_class_test):
@@ -307,7 +306,7 @@ def train(model, x, y_color, y_class, x_test, y_color_test, y_rgb_test, y_class_
         end = datetime.now()
 
         # Evaluate every epoch
-        _, test_rgb_mse, test_accuracy, test_loss = evaluate(model, x_test, y_color_test, y_rgb_test, y_class_test)
+        test_rgb_mse, test_accuracy, test_loss = evaluate(model, x_test, y_color_test, y_rgb_test, y_class_test)
         test_rmse = test_rgb_mse ** 0.5
         test_rmses.append(test_rmse)
         train_losses.append(epoch_loss)
@@ -345,7 +344,7 @@ else:
           Y_rgb_test_dev,
           Y_class_test_dev)
 
-mse, rgb_mse, accuracy, final_test_loss = evaluate(model,
+rgb_mse, accuracy, final_test_loss = evaluate(model,
                                                     X_test_dev,
                                                     Y_color_test_dev,
                                                     Y_rgb_test_dev,
