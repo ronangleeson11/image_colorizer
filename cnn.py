@@ -10,6 +10,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from scipy import stats
 from torch.utils.data import DataLoader, TensorDataset
 
 # Enums
@@ -22,13 +23,13 @@ class ColorFormat(Enum):
 
 COLOR_FORMAT = ColorFormat.RGB
 USE_PREV_WEIGHTS = False  # Uses weights from last training session, if available
-MAX_POOL_ENABLED = False
+MAX_POOL_ENABLED = True
 CONV_CHANNELS = 16
 torch.manual_seed(1234)
 
 # Training settings
 
-NUM_EPOCHS = 10
+NUM_EPOCHS = 25
 BATCH_SIZE = 128
 N = 50000              # Max = 50000
 LEARNING_RATE = 5e-4
@@ -101,8 +102,8 @@ class CNN(nn.Module):
     def __init__(self, conv_channels):
         """:param conv_channels: Number of convolution filters in convolution layer"""
         super(CNN, self).__init__()
-        self.convolution_layer = nn.Conv2d(1, conv_channels, 3, bias=False, padding=1)
-        self.detector_layer = nn.Linear(conv_channels, OUT_CHANNELS, bias=False)
+        self.convolution_layer = nn.Conv2d(1, conv_channels, 3, padding=1)
+        self.detector_layer = nn.Linear(conv_channels, OUT_CHANNELS)
         if MAX_POOL_ENABLED: self.pooling_layer = nn.MaxPool2d(3, stride=1, padding=1)
 
     """
@@ -233,6 +234,44 @@ rgb_mse, final_test_loss = evaluate(model,
 print(f"Test RGB RMSE: {rgb_mse ** 0.5}")
 print(f"Baseline (grayscale) test RGB RMSE: {baseline_rmse}")
 print(f"Improvement over baseline: {baseline_rmse - rgb_mse ** 0.5} ({100 * (1 - (rgb_mse ** 0.5) / baseline_rmse):.2f}%)")
+
+# RGB RMSE paired t-test, mean, and standard error
+
+with torch.no_grad():
+    model.eval()
+    pred_rgb = outputs_to_rgb(X_test_dev, model(X_test_dev)).cpu()  # (10000, 32, 32, 3)
+
+model_img_rmse = ((pred_rgb - Y_rgb_test) ** 2).mean(dim=(1, 2, 3)).sqrt().numpy()
+baseline_img_rmse = ((baseline_rgb - Y_rgb_test) ** 2).mean(dim=(1, 2, 3)).sqrt().numpy()
+
+n_images = len(model_img_rmse)
+model_mean, baseline_mean = model_img_rmse.mean(), baseline_img_rmse.mean()
+model_se = model_img_rmse.std() / np.sqrt(n_images-1)
+baseline_se = baseline_img_rmse.std() / np.sqrt(n_images-1)
+
+diffs = baseline_img_rmse - model_img_rmse
+t_stat, p_value = stats.ttest_rel(baseline_img_rmse, model_img_rmse)
+diff_mean = diffs.mean()
+diff_se = diffs.std() / np.sqrt(n_images-1)
+
+print(f"Baseline per-image RMSE: mean = {baseline_mean:.6f}, SE = {baseline_se:.6f}")
+print(f"Model per-image RMSE: mean = {model_mean:.6f}, SE = {model_se:.6f}")
+print(f"Paired t-test (baseline vs. model): t = {t_stat:.4f}, p = {p_value:.3e}, mean difference = {diff_mean:.6f}")
+
+with open(os.path.join(output_dir, f"evaluation_metrics_{TAG}.csv"), mode="w", newline="") as f:
+    writer = csv.writer(f)
+    writer.writerow(["metric", "value"])
+    writer.writerow(["num_images", n_images])
+    writer.writerow(["baseline_rgb_rmse_mean", baseline_mean])
+    writer.writerow(["baseline_rgb_rmse_se", baseline_se])
+    writer.writerow(["model_rgb_rmse_mean", model_mean])
+    writer.writerow(["model_rgb_rmse_se", model_se])
+    writer.writerow(["mean_difference_baseline_minus_model", diff_mean])
+    writer.writerow(["mean_difference_se", diff_se])
+    writer.writerow(["paired_t_statistic", t_stat])
+    writer.writerow(["paired_t_p_value", p_value])
+    writer.writerow(["degrees_of_freedom", n_images - 1])
+
 
 # Plot and save graphs
 

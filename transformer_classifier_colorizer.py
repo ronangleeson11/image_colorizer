@@ -10,6 +10,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from scipy import stats
 from torch.utils.data import DataLoader, TensorDataset
 
 # Enums
@@ -92,7 +93,6 @@ with tarfile.open("cifar-100-python.tar.gz", "r:gz") as tar:
 train_images = train_data["data"].reshape(50000, 3, 32, 32).transpose(0, 2, 3, 1).astype(np.float32) / 255.0  # 50000 x 32 x 32 x 3
 test_images = test_data["data"].reshape(10000, 3, 32, 32).transpose(0, 2, 3, 1).astype(np.float32) / 255.0    # 10000 x 32 x 32 x 3
 
-# TODO: Using luminance as RGB input, switch back to mean RGB value?
 train_lum, train_chroma = rgb_to_ycc(train_images)  # 50000 x 32 x 32 x 1, 50000 x 32 x 32 x 2
 test_lum, test_chroma = rgb_to_ycc(test_images)     # 10000 x 32 x 32 x 1, 10000 x 32 x 32 x 2
 
@@ -107,7 +107,6 @@ else:
     train_target_patches = to_patches(train_images.astype(np.float32))  # 50000 x 64 x 48
     test_target_patches = test_rgb_patches                              # 10000 x 64 x 48 
 
-# TODO: Test with both coarse and fine labels and see which is better
 raw_train_classes = train_data["coarse_labels"]  # 50000 (one class number for each image)
 raw_test_classes = test_data["coarse_labels"]    # 10000 (one class number for each image)
 
@@ -353,6 +352,44 @@ print(f"Test RGB RMSE: {rgb_mse ** 0.5}")
 print(f"Test classification accuracy: {accuracy}")
 print(f"Baseline (grayscale) test RGB RMSE: {baseline_rmse}")
 print(f"Improvement over baseline: {baseline_rmse - rgb_mse ** 0.5} ({100 * (1 - (rgb_mse ** 0.5) / baseline_rmse):.2f}%)")
+
+# RGB RMSE paired t-test, mean, and standard error
+
+with torch.no_grad():
+    model.eval()
+    _, test_colors = model(X_test_dev, Y_class_test_dev)
+    pred_rgb = outputs_to_rgb(X_test_dev, test_colors).cpu()  # (10000, 64, 48)
+
+model_img_rmse = ((pred_rgb - Y_rgb_test) ** 2).mean(dim=(1, 2)).sqrt().numpy()
+baseline_img_rmse = ((baseline_rgb - torch.tensor(test_images)) ** 2).mean(dim=(1, 2, 3)).sqrt().numpy()
+
+n_images = len(model_img_rmse)
+model_mean, baseline_mean = model_img_rmse.mean(), baseline_img_rmse.mean()
+model_se = model_img_rmse.std() / np.sqrt(n_images-1)
+baseline_se = baseline_img_rmse.std() / np.sqrt(n_images-1)
+
+diffs = baseline_img_rmse - model_img_rmse
+t_stat, p_value = stats.ttest_rel(baseline_img_rmse, model_img_rmse)
+diff_mean = diffs.mean()
+diff_se = diffs.std() / np.sqrt(n_images-1)
+
+print(f"Baseline per-image RMSE: mean = {baseline_mean:.6f}, SE = {baseline_se:.6f}")
+print(f"Model per-image RMSE: mean = {model_mean:.6f}, SE = {model_se:.6f}")
+print(f"Paired t-test (baseline vs. model): t = {t_stat:.4f}, p = {p_value:.3e}, mean difference = {diff_mean:.6f}")
+
+with open(os.path.join(output_dir, f"evaluation_metrics_{TAG}.csv"), mode="w", newline="") as f:
+    writer = csv.writer(f)
+    writer.writerow(["metric", "value"])
+    writer.writerow(["num_images", n_images])
+    writer.writerow(["baseline_rgb_rmse_mean", baseline_mean])
+    writer.writerow(["baseline_rgb_rmse_se", baseline_se])
+    writer.writerow(["model_rgb_rmse_mean", model_mean])
+    writer.writerow(["model_rgb_rmse_se", model_se])
+    writer.writerow(["mean_difference_baseline_minus_model", diff_mean])
+    writer.writerow(["mean_difference_se", diff_se])
+    writer.writerow(["paired_t_statistic", t_stat])
+    writer.writerow(["paired_t_p_value", p_value])
+    writer.writerow(["degrees_of_freedom", n_images - 1])
 
 
 # Plot and save graphs
