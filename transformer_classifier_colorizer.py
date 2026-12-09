@@ -39,7 +39,7 @@ torch.manual_seed(1234)
 
 # Training settings
 
-NUM_EPOCHS = 4
+NUM_EPOCHS = 25
 BATCH_SIZE = 128
 N = 50000                # Max = 50000
 LEARNING_RATE = 5e-4
@@ -321,7 +321,7 @@ def train(model, x, y_color, y_class, x_test, y_color_test, y_rgb_test, y_class_
 
 model = ClassifierColorizer(CLASS_MODE).to(device)
 
-output_dir = f"results_{TAG}"
+output_dir = f"results/TCC/results_{TAG}"
 os.makedirs(output_dir, exist_ok=True)
 weights_path = os.path.join(output_dir, f"weights_{TAG}.pt")
 
@@ -360,18 +360,18 @@ with torch.no_grad():
     _, test_colors = model(X_test_dev, Y_class_test_dev)
     pred_rgb = outputs_to_rgb(X_test_dev, test_colors).cpu()  # (10000, 64, 48)
 
-model_img_rmse = ((pred_rgb - Y_rgb_test) ** 2).mean(dim=(1, 2)).sqrt().numpy()
+model_img_rmse = ((pred_rgb - Y_rgb_test) ** 2).mean(dim=(1, 2)).sqrt().numpy()  # RMSE for each individual image in a vector
 baseline_img_rmse = ((baseline_rgb - torch.tensor(test_images)) ** 2).mean(dim=(1, 2, 3)).sqrt().numpy()
 
 n_images = len(model_img_rmse)
 model_mean, baseline_mean = model_img_rmse.mean(), baseline_img_rmse.mean()
-model_se = model_img_rmse.std() / np.sqrt(n_images-1)
-baseline_se = baseline_img_rmse.std() / np.sqrt(n_images-1)
+model_se = model_img_rmse.std(ddof=1) / np.sqrt(n_images)
+baseline_se = baseline_img_rmse.std(ddof=1) / np.sqrt(n_images)
 
 diffs = baseline_img_rmse - model_img_rmse
 t_stat, p_value = stats.ttest_rel(baseline_img_rmse, model_img_rmse)
 diff_mean = diffs.mean()
-diff_se = diffs.std() / np.sqrt(n_images-1)
+diff_se = diffs.std(ddof=1) / np.sqrt(n_images)
 
 print(f"Baseline per-image RMSE: mean = {baseline_mean:.6f}, SE = {baseline_se:.6f}")
 print(f"Model per-image RMSE: mean = {model_mean:.6f}, SE = {model_se:.6f}")
