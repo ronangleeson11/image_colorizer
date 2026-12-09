@@ -29,7 +29,7 @@ torch.manual_seed(1234)
 
 # Training settings
 
-NUM_EPOCHS = 50
+NUM_EPOCHS = 25
 BATCH_SIZE = 128
 N = 50000              # Max = 50000
 LEARNING_RATE = 5e-4
