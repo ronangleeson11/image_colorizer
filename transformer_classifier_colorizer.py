@@ -10,6 +10,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from scipy import stats
 from torch.utils.data import DataLoader, TensorDataset
 
 # Enums
@@ -26,7 +27,7 @@ class ClassifierMode(Enum):
 
 # Model settings
 
-COLOR_FORMAT = ColorFormat.RGB
+COLOR_FORMAT = ColorFormat.YCC
 CLASS_MODE = ClassifierMode.PREDICTED
 USE_PREV_WEIGHTS = False  # Uses weights from last training session, if available
 D_MODEL = 128
@@ -38,14 +39,14 @@ torch.manual_seed(1234)
 
 # Training settings
 
-NUM_EPOCHS = 4
+NUM_EPOCHS = 25
 BATCH_SIZE = 128
 N = 50000                # Max = 50000
 LEARNING_RATE = 5e-4
-LR_INC = 1.05            # Bold driver
-LR_DEC = 0.5
+LR_INC = 1.0             # Bold driver
+LR_DEC = 1.0
 CLASS_LOSS_WEIGHT = 0.5  # How much class loss is included in overall loss
-SATURATION_BOOST = 8     # How much more saturation is weighted in loss (0 = regular MSE)
+SATURATION_BOOST = 32    # How much more saturation is weighted in loss (0 = regular MSE)
 
 OUT_CHANNELS = 2 if COLOR_FORMAT == ColorFormat.YCC else 3
 TAG = f"TCC_{COLOR_FORMAT}_{CLASS_MODE}_{SATURATION_BOOST}_sat_boost_{NUM_EPOCHS}_epochs"  # Appended to output files to prevent overwriting
@@ -92,7 +93,6 @@ with tarfile.open("cifar-100-python.tar.gz", "r:gz") as tar:
 train_images = train_data["data"].reshape(50000, 3, 32, 32).transpose(0, 2, 3, 1).astype(np.float32) / 255.0  # 50000 x 32 x 32 x 3
 test_images = test_data["data"].reshape(10000, 3, 32, 32).transpose(0, 2, 3, 1).astype(np.float32) / 255.0    # 10000 x 32 x 32 x 3
 
-# TODO: Using luminance as RGB input, switch back to mean RGB value?
 train_lum, train_chroma = rgb_to_ycc(train_images)  # 50000 x 32 x 32 x 1, 50000 x 32 x 32 x 2
 test_lum, test_chroma = rgb_to_ycc(test_images)     # 10000 x 32 x 32 x 1, 10000 x 32 x 32 x 2
 
@@ -107,7 +107,6 @@ else:
     train_target_patches = to_patches(train_images.astype(np.float32))  # 50000 x 64 x 48
     test_target_patches = test_rgb_patches                              # 10000 x 64 x 48 
 
-# TODO: Test with both coarse and fine labels and see which is better
 raw_train_classes = train_data["coarse_labels"]  # 50000 (one class number for each image)
 raw_test_classes = test_data["coarse_labels"]    # 10000 (one class number for each image)
 
@@ -119,11 +118,8 @@ Y_color_train = torch.tensor(train_target_patches, dtype=torch.float32)         
 Y_color_test = torch.tensor(test_target_patches, dtype=torch.float32)                        # 10000 x 64 x (32 or 48)
 Y_rgb_test = torch.tensor(test_rgb_patches, dtype=torch.float32)                             # 10000 x 64 x 48
 
-print(train_lum.shape)
-print(Y_rgb_test.shape)
-
 # Baseline grayscale prediction
-baseline_rgb = torch.tensor(test_lum, dtype=torch.float32).expand(-1, -1, -1, 3)                                                  # 10000 x 32 x 32 x 3
+baseline_rgb = torch.tensor(test_lum, dtype=torch.float32).expand(-1, -1, -1, 3)             # 10000 x 32 x 32 x 3
 baseline_rmse = F.mse_loss(baseline_rgb, torch.tensor(test_images, dtype=torch.float32)).item() ** 0.5
 
 # Model
@@ -266,13 +262,12 @@ def evaluate(model, x, y_color, y_rgb, y_class):
     model.eval()
     class_scores, colors = model(x, y_class)
 
-    mse = F.mse_loss(colors, y_color).item()
     rgb_mse = F.mse_loss(outputs_to_rgb(x, colors), y_rgb).item()  # Print RGB MSE, even for YCC, for comparison
     class_loss = F.cross_entropy(class_scores, y_class).item()
     test_loss = compute_color_loss(colors, y_color).item() + CLASS_LOSS_WEIGHT * class_loss
     accuracy = (class_scores.argmax(dim=1) == y_class.argmax(dim=1)).float().mean().item()
 
-    return mse, rgb_mse, accuracy, test_loss
+    return rgb_mse, accuracy, test_loss
 
 
 def train(model, x, y_color, y_class, x_test, y_color_test, y_rgb_test, y_class_test):
@@ -310,7 +305,7 @@ def train(model, x, y_color, y_class, x_test, y_color_test, y_rgb_test, y_class_
         end = datetime.now()
 
         # Evaluate every epoch
-        _, test_rgb_mse, test_accuracy, test_loss = evaluate(model, x_test, y_color_test, y_rgb_test, y_class_test)
+        test_rgb_mse, test_accuracy, test_loss = evaluate(model, x_test, y_color_test, y_rgb_test, y_class_test)
         test_rmse = test_rgb_mse ** 0.5
         test_rmses.append(test_rmse)
         train_losses.append(epoch_loss)
@@ -326,7 +321,7 @@ def train(model, x, y_color, y_class, x_test, y_color_test, y_rgb_test, y_class_
 
 model = ClassifierColorizer(CLASS_MODE).to(device)
 
-output_dir = f"results_{TAG}"
+output_dir = f"results/TCC/results_{TAG}"
 os.makedirs(output_dir, exist_ok=True)
 weights_path = os.path.join(output_dir, f"weights_{TAG}.pt")
 
@@ -348,7 +343,7 @@ else:
           Y_rgb_test_dev,
           Y_class_test_dev)
 
-mse, rgb_mse, accuracy, final_test_loss = evaluate(model,
+rgb_mse, accuracy, final_test_loss = evaluate(model,
                                                     X_test_dev,
                                                     Y_color_test_dev,
                                                     Y_rgb_test_dev,
@@ -357,6 +352,44 @@ print(f"Test RGB RMSE: {rgb_mse ** 0.5}")
 print(f"Test classification accuracy: {accuracy}")
 print(f"Baseline (grayscale) test RGB RMSE: {baseline_rmse}")
 print(f"Improvement over baseline: {baseline_rmse - rgb_mse ** 0.5} ({100 * (1 - (rgb_mse ** 0.5) / baseline_rmse):.2f}%)")
+
+# RGB RMSE paired t-test, mean, and standard error
+
+with torch.no_grad():
+    model.eval()
+    _, test_colors = model(X_test_dev, Y_class_test_dev)
+    pred_rgb = outputs_to_rgb(X_test_dev, test_colors).cpu()  # (10000, 64, 48)
+
+model_img_rmse = ((pred_rgb - Y_rgb_test) ** 2).mean(dim=(1, 2)).sqrt().numpy()  # RMSE for each individual image in a vector
+baseline_img_rmse = ((baseline_rgb - torch.tensor(test_images)) ** 2).mean(dim=(1, 2, 3)).sqrt().numpy()
+
+n_images = len(model_img_rmse)
+model_mean, baseline_mean = model_img_rmse.mean(), baseline_img_rmse.mean()
+model_se = model_img_rmse.std(ddof=1) / np.sqrt(n_images)
+baseline_se = baseline_img_rmse.std(ddof=1) / np.sqrt(n_images)
+
+diffs = baseline_img_rmse - model_img_rmse
+t_stat, p_value = stats.ttest_rel(baseline_img_rmse, model_img_rmse)
+diff_mean = diffs.mean()
+diff_se = diffs.std(ddof=1) / np.sqrt(n_images)
+
+print(f"Baseline per-image RMSE: mean = {baseline_mean:.6f}, SE = {baseline_se:.6f}")
+print(f"Model per-image RMSE: mean = {model_mean:.6f}, SE = {model_se:.6f}")
+print(f"Paired t-test (baseline vs. model): t = {t_stat:.4f}, p = {p_value:.3e}, mean difference = {diff_mean:.6f}")
+
+with open(os.path.join(output_dir, f"evaluation_metrics_{TAG}.csv"), mode="w", newline="") as f:
+    writer = csv.writer(f)
+    writer.writerow(["metric", "value"])
+    writer.writerow(["num_images", n_images])
+    writer.writerow(["baseline_rgb_rmse_mean", baseline_mean])
+    writer.writerow(["baseline_rgb_rmse_se", baseline_se])
+    writer.writerow(["model_rgb_rmse_mean", model_mean])
+    writer.writerow(["model_rgb_rmse_se", model_se])
+    writer.writerow(["mean_difference_baseline_minus_model", diff_mean])
+    writer.writerow(["mean_difference_se", diff_se])
+    writer.writerow(["paired_t_statistic", t_stat])
+    writer.writerow(["paired_t_p_value", p_value])
+    writer.writerow(["degrees_of_freedom", n_images - 1])
 
 
 # Plot and save graphs

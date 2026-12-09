@@ -10,6 +10,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from scipy import stats
 from torch.utils.data import DataLoader, TensorDataset
 
 # Enums
@@ -28,13 +29,13 @@ torch.manual_seed(1234)
 
 # Training settings
 
-NUM_EPOCHS = 10
+NUM_EPOCHS = 100
 BATCH_SIZE = 128
 N = 50000              # Max = 50000
 LEARNING_RATE = 5e-4
-LR_INC = 1.05          # Bold driver
-LR_DEC = 0.5
-SATURATION_BOOST = 32  # How much more saturation is weighted in loss (0 = regular MSE)
+LR_INC = 1.0
+LR_DEC = 1.0
+SATURATION_BOOST = 0  # How much more saturation is weighted in loss (0 = regular MSE)
 
 OUT_CHANNELS = 2 if COLOR_FORMAT == ColorFormat.YCC else 3
 TAG = f"CNN_{COLOR_FORMAT}_{"POOL" if MAX_POOL_ENABLED else "NO_POOL"}_{CONV_CHANNELS}_channels_{SATURATION_BOOST}_sat_boost_{NUM_EPOCHS}_epochs"  # Appended to output files to prevent overwriting
@@ -101,8 +102,8 @@ class CNN(nn.Module):
     def __init__(self, conv_channels):
         """:param conv_channels: Number of convolution filters in convolution layer"""
         super(CNN, self).__init__()
-        self.convolution_layer = nn.Conv2d(1, conv_channels, 3, bias=False, padding=1)
-        self.detector_layer = nn.Linear(conv_channels, OUT_CHANNELS, bias=False)
+        self.convolution_layer = nn.Conv2d(1, conv_channels, 3, padding=1)
+        self.detector_layer = nn.Linear(conv_channels, OUT_CHANNELS)
         if MAX_POOL_ENABLED: self.pooling_layer = nn.MaxPool2d(3, stride=1, padding=1)
 
     """
@@ -154,11 +155,10 @@ def evaluate(model, x, y_color, y_rgb):
     model.eval()
     colors = model(x)
 
-    mse = F.mse_loss(colors, y_color).item()
     rgb_mse = F.mse_loss(outputs_to_rgb(x, colors), y_rgb).item()  # Print RGB MSE, even for YCC, for comparison
     test_loss = compute_color_loss(colors, y_color).item()
 
-    return mse, rgb_mse, test_loss
+    return rgb_mse, test_loss
 
 
 def train(model, x, y_color, x_test, y_color_test, y_rgb_test):
@@ -192,7 +192,7 @@ def train(model, x, y_color, x_test, y_color_test, y_rgb_test):
         end = datetime.now()
 
         # Evaluate every epoch
-        _, test_rgb_mse, test_loss = evaluate(model, x_test, y_color_test, y_rgb_test)
+        test_rgb_mse, test_loss = evaluate(model, x_test, y_color_test, y_rgb_test)
         test_rmse = test_rgb_mse ** 0.5
         test_rmses.append(test_rmse)
         train_losses.append(epoch_loss)
@@ -208,7 +208,7 @@ def train(model, x, y_color, x_test, y_color_test, y_rgb_test):
 
 model = CNN(CONV_CHANNELS).to(device)
 
-output_dir = f"results_{TAG}"
+output_dir = f"results/CNN/results_{TAG}"
 os.makedirs(output_dir, exist_ok=True)
 weights_path = os.path.join(output_dir, f"weights_{TAG}.pt")
 
@@ -227,13 +227,51 @@ else:
           Y_color_test_dev,
           Y_rgb_test_dev)
 
-mse, rgb_mse, final_test_loss = evaluate(model,
+rgb_mse, final_test_loss = evaluate(model,
                                          X_test_dev,
                                          Y_color_test_dev,
                                          Y_rgb_test_dev)
 print(f"Test RGB RMSE: {rgb_mse ** 0.5}")
 print(f"Baseline (grayscale) test RGB RMSE: {baseline_rmse}")
 print(f"Improvement over baseline: {baseline_rmse - rgb_mse ** 0.5} ({100 * (1 - (rgb_mse ** 0.5) / baseline_rmse):.2f}%)")
+
+# RGB RMSE paired t-test, mean, and standard error
+
+with torch.no_grad():
+    model.eval()
+    pred_rgb = outputs_to_rgb(X_test_dev, model(X_test_dev)).cpu()  # (10000, 32, 32, 3)
+
+model_img_rmse = ((pred_rgb - Y_rgb_test) ** 2).mean(dim=(1, 2, 3)).sqrt().numpy()  # RMSE for each individual image in a vector
+baseline_img_rmse = ((baseline_rgb - Y_rgb_test) ** 2).mean(dim=(1, 2, 3)).sqrt().numpy()
+
+n_images = len(model_img_rmse)
+model_mean, baseline_mean = model_img_rmse.mean(), baseline_img_rmse.mean()
+model_se = model_img_rmse.std(ddof=1) / np.sqrt(n_images)
+baseline_se = baseline_img_rmse.std(ddof=1) / np.sqrt(n_images)
+
+diffs = baseline_img_rmse - model_img_rmse
+t_stat, p_value = stats.ttest_rel(baseline_img_rmse, model_img_rmse)
+diff_mean = diffs.mean()
+diff_se = diffs.std(ddof=1) / np.sqrt(n_images)
+
+print(f"Baseline per-image RMSE: mean = {baseline_mean:.6f}, SE = {baseline_se:.6f}")
+print(f"Model per-image RMSE: mean = {model_mean:.6f}, SE = {model_se:.6f}")
+print(f"Paired t-test (baseline vs. model): t = {t_stat:.4f}, p = {p_value:.3e}, mean difference = {diff_mean:.6f}")
+
+with open(os.path.join(output_dir, f"evaluation_metrics_{TAG}.csv"), mode="w", newline="") as f:
+    writer = csv.writer(f)
+    writer.writerow(["metric", "value"])
+    writer.writerow(["num_images", n_images])
+    writer.writerow(["baseline_rgb_rmse_mean", baseline_mean])
+    writer.writerow(["baseline_rgb_rmse_se", baseline_se])
+    writer.writerow(["model_rgb_rmse_mean", model_mean])
+    writer.writerow(["model_rgb_rmse_se", model_se])
+    writer.writerow(["mean_difference_baseline_minus_model", diff_mean])
+    writer.writerow(["mean_difference_se", diff_se])
+    writer.writerow(["paired_t_statistic", t_stat])
+    writer.writerow(["paired_t_p_value", p_value])
+    writer.writerow(["degrees_of_freedom", n_images - 1])
+
 
 # Plot and save graphs
 
