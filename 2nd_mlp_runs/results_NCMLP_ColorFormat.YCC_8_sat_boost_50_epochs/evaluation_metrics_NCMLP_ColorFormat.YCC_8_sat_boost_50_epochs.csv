@@ -1,0 +1,11 @@
+metric,value
+num_images,10000
+baseline_rgb_rmse_mean,0.08506152662824502
+baseline_rgb_rmse_se,0.0005661210397233143
+model_rgb_rmse_mean,0.08249205850251681
+model_rgb_rmse_se,0.0005099748203738598
+mean_difference_baseline_minus_model,0.002569468125728206
+mean_difference_se,0.00025688914225512516
+paired_t_statistic,10.002244949599238
+paired_t_p_value,1.919749046418851e-23
+degrees_of_freedom,9999
