@@ -29,12 +29,12 @@ torch.manual_seed(1234)
 
 # Training settings
 
-NUM_EPOCHS = 25
+NUM_EPOCHS = 100
 BATCH_SIZE = 128
 N = 50000              # Max = 50000
 LEARNING_RATE = 5e-4
-LR_INC = 1.05          # Bold driver
-LR_DEC = 0.5
+LR_INC = 1.0
+LR_DEC = 1.0
 SATURATION_BOOST = 0  # How much more saturation is weighted in loss (0 = regular MSE)
 
 OUT_CHANNELS = 2 if COLOR_FORMAT == ColorFormat.YCC else 3
