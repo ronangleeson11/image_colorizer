@@ -27,8 +27,8 @@ class ClassifierMode(Enum):
 
 # Model settings
 
-COLOR_FORMAT = ColorFormat.RGB
-CLASS_MODE = ClassifierMode.NONE
+COLOR_FORMAT = ColorFormat.YCC
+CLASS_MODE = ClassifierMode.PREDICTED
 USE_PREV_WEIGHTS = False  # Uses weights from last training session, if available
 D_MODEL = 128
 D_FF = 4 * D_MODEL
@@ -46,7 +46,7 @@ LEARNING_RATE = 5e-4
 LR_INC = 1.0             # Bold driver
 LR_DEC = 1.0
 CLASS_LOSS_WEIGHT = 0.5  # How much class loss is included in overall loss
-SATURATION_BOOST = 0     # How much more saturation is weighted in loss (0 = regular MSE)
+SATURATION_BOOST = 32    # How much more saturation is weighted in loss (0 = regular MSE)
 
 OUT_CHANNELS = 2 if COLOR_FORMAT == ColorFormat.YCC else 3
 TAG = f"TCC_{COLOR_FORMAT}_{CLASS_MODE}_{SATURATION_BOOST}_sat_boost_{NUM_EPOCHS}_epochs"  # Appended to output files to prevent overwriting
