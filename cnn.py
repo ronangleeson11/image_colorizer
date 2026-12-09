@@ -23,19 +23,19 @@ class ColorFormat(Enum):
 
 COLOR_FORMAT = ColorFormat.RGB
 USE_PREV_WEIGHTS = False  # Uses weights from last training session, if available
-MAX_POOL_ENABLED = True
+MAX_POOL_ENABLED = False
 CONV_CHANNELS = 16
 torch.manual_seed(1234)
 
 # Training settings
 
-NUM_EPOCHS = 25
+NUM_EPOCHS = 50
 BATCH_SIZE = 128
 N = 50000              # Max = 50000
 LEARNING_RATE = 5e-4
 LR_INC = 1.05          # Bold driver
 LR_DEC = 0.5
-SATURATION_BOOST = 8  # How much more saturation is weighted in loss (0 = regular MSE)
+SATURATION_BOOST = 0  # How much more saturation is weighted in loss (0 = regular MSE)
 
 OUT_CHANNELS = 2 if COLOR_FORMAT == ColorFormat.YCC else 3
 TAG = f"CNN_{COLOR_FORMAT}_{"POOL" if MAX_POOL_ENABLED else "NO_POOL"}_{CONV_CHANNELS}_channels_{SATURATION_BOOST}_sat_boost_{NUM_EPOCHS}_epochs"  # Appended to output files to prevent overwriting
