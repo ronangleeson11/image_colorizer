@@ -36,7 +36,7 @@ TAG = f"{MODEL_NAME}_ColorFormat.YCC_{SATURATION_BOOST}_sat_boost_{NUM_EPOCHS}_e
 if N != 50000 or TEST_N != 10000:
     TAG += f"_train{N}_test{TEST_N}"
 
-output_dir = f"results_{TAG}"
+output_dir = os.path.join("results", MODEL_NAME, f"results_{TAG}")
 # Avoid accidentally overwriting a previous run
 if os.path.exists(output_dir):
     raise FileExistsError(f"{output_dir} already exists. Rename it before rerunning.")
