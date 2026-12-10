@@ -47,7 +47,7 @@ def rgb_to_lum(rgb):
 
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
     lum = 0.299 * r + 0.587 * g + 0.114 * b  # Converting between RGB and YCC: https://en.wikipedia.org/wiki/YCbCr
-    return lum[..., None]
+    return lum[..., None] # N x 32 x 32 x 1
 
 
 
@@ -68,10 +68,10 @@ del train_data, test_data
 train_lum = rgb_to_lum(train_images)
 test_lum = rgb_to_lum(test_images)
 
-X_train = torch.from_numpy(train_lum)
-X_test = torch.from_numpy(test_lum)
-Y_color_train = torch.from_numpy(train_images)
-Y_rgb_test = torch.from_numpy(test_images)
+X_train = torch.from_numpy(train_lum)           # 50000 x 32 x 32 x 1
+X_test = torch.from_numpy(test_lum)             # 10000 x 32 x 32 x 1
+Y_color_train = torch.from_numpy(train_images)  # 50000 x 32 x 32 x 3
+Y_rgb_test = torch.from_numpy(test_images)      # 10000 x 32 x 32 x 3
 del train_images
 
 # Baseline grayscale prediction
@@ -84,8 +84,8 @@ baseline_rmse = F.mse_loss(baseline_rgb, Y_rgb_test).item() ** 0.5
 class RGBMLP(nn.Module):
     def __init__(self):
         super().__init__()
-        self.fc1 = nn.Linear(1, 16)
-        self.fc2 = nn.Linear(16, 3)
+        self.fc1 = nn.Linear(1, 16) # B x 32 x 32 x 16
+        self.fc2 = nn.Linear(16, 3) # B x 32 x 32 x 3
 
     def forward(self, x):
         out = torch.relu(self.fc1(x))    # B x 32 x 32 x 16

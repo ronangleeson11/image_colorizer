@@ -29,7 +29,7 @@ TEST_N = 10000         # Max = 10000
 LEARNING_RATE = 5e-4
 LR_INC = 1.0         # Bold driver
 LR_DEC = 1.0
-SATURATION_BOOST = 32   # How much more saturation is weighted in loss (0 = regular MSE)
+SATURATION_BOOST = 0   # How much more saturation is weighted in loss (0 = regular MSE)
 NUM_COMPARISONS = 16
 
 TAG = f"{MODEL_NAME}_ColorFormat.YCC_{SATURATION_BOOST}_sat_boost_{NUM_EPOCHS}_epochs"
@@ -49,7 +49,7 @@ def rgb_to_ycc(rgb):
     lum = 0.299 * r + 0.587 * g + 0.114 * b  # Converting between RGB and YCC: https://en.wikipedia.org/wiki/YCbCr
     cb = -0.168736 * r - 0.331264 * g + 0.5 * b
     cr = 0.5 * r - 0.418688 * g - 0.081312 * b
-    return lum[..., None], np.stack([cb, cr], axis=-1)
+    return lum[..., None], np.stack([cb, cr], axis=-1) # N x 32 x 32 x 1
 
 
 def ycc_to_rgb(lum, chroma):
@@ -78,11 +78,11 @@ del train_data, test_data
 train_lum, train_chroma = rgb_to_ycc(train_images)
 test_lum, test_chroma = rgb_to_ycc(test_images)
 
-X_train = torch.from_numpy(train_lum)
-X_test = torch.from_numpy(test_lum)
-Y_color_train = torch.from_numpy(train_chroma)
-Y_color_test = torch.from_numpy(test_chroma)
-Y_rgb_test = torch.from_numpy(test_images)
+X_train = torch.from_numpy(train_lum)           # 50000 x 32 x 32 x 1
+X_test = torch.from_numpy(test_lum)             # 10000 x 32 x 32 x 1 
+Y_color_train = torch.from_numpy(train_chroma)  # 50000 x 32 x 32 x 2
+Y_color_test = torch.from_numpy(test_chroma)    # 10000 x 32 x 32 x 2
+Y_rgb_test = torch.from_numpy(test_images)      # 10000 x 32 x 32 x 3
 del train_images, train_chroma
 
 # Baseline grayscale prediction
