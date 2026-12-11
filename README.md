@@ -14,9 +14,9 @@ Training settings can be modified at the top of each Python file. The default se
 | N | 50000 | Number of training images |  
 | TEST_N | 10000 | Number of test images |  
 | LEARNING_RATE | 0.0005 | Learning rate for Adam |  
-| LR_INC | 1.0 | Learning rate increase factor |  
-| LR_DEC | 1.0 | Learning rate decrease factor |  
-| SATURATION_BOOST | 0 | Additional weighting of saturated colors in the loss function |  
+| LR_INC | 1.0 | Learning rate increase factor (bold driver) |  
+| LR_DEC | 1.0 | Learning rate decrease factor (bold driver) |  
+| SATURATION_BOOST | 0 | Additional weighting of saturated colors in the loss function (see compute_color_loss for formula) |  
 | NUM_COMPARISONS | 128 | Number of example colorizations saved |  
 
 All models automatically select CUDA, MPS, or CPU depending on which is available
@@ -35,7 +35,7 @@ Results are saved in the following directories:
 
 ## Dependencies
 
-Both MLP models require Python 3 and the following libraries:
+All models require Python 3 and the following libraries:
     -PyTorch
     -NumPy
     -Matplotlib
