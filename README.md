@@ -57,3 +57,22 @@ The NCMLP predicts Cb and Cr chrominance values using a 3x3 neighborhood of gray
 
 To trainin and evalute the model, run the following command from the root directory of the repository:
     python ncmlp.py
+
+### CNN
+
+The CNN has some additional settings:
+- CONV_CHANNELS: How many filters are used in the convolution layer.
+- MAX_POOL_ENABLED: Whether the max pooling layer is used.
+- USE_PREV_WEIGHTS: Training weights are saved after each session. Enabling this uses the weights from the last training session with the the same settings instead of training the model again.
+
+Running cnn.py trains the model with the chosen settings and prints the results (test RMSE, paired t-test vs. grayscale baseline, etc.). The results and graphs are saved to results/CNN.
+
+### TCC
+
+The CNN has some additional settings:
+- D_MODEL, DFF: Dimensionality of vector representation in Transformer and dimensionality of feed forward layer.
+- H: Number of attention heads.
+- CLASS_LOSS_WEIGHT: What fraction of the cross entropy of the Classification half of the Classifier-Colorizer is used in the loss.
+- USE_PREV_WEIGHTS: Training weights are saved after each session. Enabling this uses the weights from the last training session with the the same settings instead of training the model again.
+
+Running transformer_classifier_colorizer.py trains the model with the chosen settings and prints the results (test RMSE, paired t-test vs. grayscale baseline, etc.). The results and graphs are saved to results/TCC.
