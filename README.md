@@ -9,15 +9,15 @@ Training settings can be modified at the top of each Python file. The default se
 
 | Setting | Default value | Description |
 
-| NUM_EPOCHS | 50 | Number of training epochs |
-| BATCH_SIZE | 128 | Number of impages per batch | 
-| N | 50000 | Number of training images |
-| TEST_N | 10000 | Number of test images |
-| LEARNING_RATE | 0.0005 | Learning rate for Adam |
-| LR_INC | 1.0 | Learning rate increase factor |
-| LR_DEC | 1.0 | Learning rate decrease factor |
-| SATURATION_BOOST | 0 | Additional weighting of saturated colors in the loss function |
-| NUM_COMPARISONS | 128 | Number of example colorizations saved |
+| NUM_EPOCHS | 50 | Number of training epochs |  
+| BATCH_SIZE | 128 | Number of impages per batch |  
+| N | 50000 | Number of training images |  
+| TEST_N | 10000 | Number of test images |  
+| LEARNING_RATE | 0.0005 | Learning rate for Adam |  
+| LR_INC | 1.0 | Learning rate increase factor |  
+| LR_DEC | 1.0 | Learning rate decrease factor |  
+| SATURATION_BOOST | 0 | Additional weighting of saturated colors in the loss function |  
+| NUM_COMPARISONS | 128 | Number of example colorizations saved |  
 
 All models automatically select CUDA, MPS, or CPU depending on which is available
 
